@@ -1,0 +1,64 @@
+# Reconcile: make Render run the image declared in render.yaml, then check it.
+#
+# Runs on every change to render.yaml (CI promotions, manual edits, reverts).
+# Setup (Settings → Secrets and variables → Actions):
+#   secret   RENDER_DEPLOY_HOOK  the service's Deploy Hook URL (Render → service → Settings)
+#   variable SERVICE_URL         public URL, e.g. https://rag-docs-api.onrender.com
+name: Reconcile Render
+
+on:
+  push:
+    branches: [main]
+    paths: [render.yaml]
+  workflow_dispatch:
+
+concurrency:
+  group: reconcile
+  cancel-in-progress: false # never interrupt a deploy; the next run applies the newer state
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read desired image
+        id: desired
+        run: |
+          image=$(yq '.services[] | select(.name == "rag-docs-api") | .image.url' render.yaml)
+          [[ "$image" =~ ^ghcr\.io/.+:.+$ ]] || { echo "::error::Unexpected image.url: $image"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tag=${image##*:}" >> "$GITHUB_OUTPUT"
+          echo "Desired image: $image"
+
+      - name: Trigger Render deploy of that exact image
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          IMAGE: ${{ steps.desired.outputs.image }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK is not set yet: nothing deployed (normal before the Render service exists)."
+            exit 0
+          fi
+          encoded=$(jq -rn --arg v "$IMAGE" '$v|@uri')
+          curl -fsS -X POST "${HOOK}&imgURL=${encoded}" -o /dev/null
+          echo "Deploy requested for $IMAGE"
+
+      - name: Wait until the service reports that version
+        if: ${{ vars.SERVICE_URL != '' && startsWith(steps.desired.outputs.tag, 'sha-') }}
+        env:
+          URL: ${{ vars.SERVICE_URL }}
+          TAG: ${{ steps.desired.outputs.tag }}
+        run: |
+          want="${TAG#sha-}"
+          for i in $(seq 1 40); do        # up to ~10 minutes (cold start + image pull)
+            got=$(curl -fsS --max-time 20 "$URL/health" | jq -r '.version' 2>/dev/null || true)
+            if [[ "$got" == "$want"* ]]; then
+              echo "Live: version $got"
+              exit 0
+            fi
+            echo "Waiting… live version: ${got:-unreachable}"
+            sleep 15
+          done
+          echo "::error::Service did not reach version $want in time. Check the deploy logs on Render."
+          exit 1

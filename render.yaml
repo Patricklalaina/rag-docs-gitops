@@ -1,0 +1,37 @@
+# Desired state of the RAG-Docs deployment on Render.
+#
+# GitOps rule: this file is the source of truth. The app repo's CI only edits
+# image.url below (one commit per release); the reconcile workflow then makes
+# Render run exactly that image. Rolling back = reverting the commit.
+services:
+  - type: web
+    name: rag-docs-api
+    runtime: image
+    plan: free
+    region: frankfurt
+    image:
+      url: ghcr.io/patricklalaina/rag-docs:latest # replaced by CI with an immutable sha-<commit> tag
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL # Neon, pooling off, ?sslmode=require
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ADMIN_API_KEY # send as X-API-Key to upload/delete documents
+        generateValue: true
+      - key: LLM_MODEL
+        value: openrouter/free
+      # Embeddings through OpenRouter: ~140 MB of RAM in total, fits the free plan.
+      # Changing model or dimensions means re-indexing the documents.
+      - key: EMBEDDING_PROVIDER
+        value: openrouter
+      - key: EMBEDDING_MODEL
+        value: nvidia/nemotron-3.5-embed-1b:free
+      - key: EMBEDDING_DIMENSIONS
+        value: "1024"
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: TOP_K
+        value: "4"
+      - key: ASK_RATE_LIMIT
+        value: "10"
