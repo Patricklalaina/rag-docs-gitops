@@ -10,7 +10,7 @@ services:
     plan: free
     region: frankfurt
     image:
-      url: ghcr.io/patricklalaina/rag-docs:sha-70565f6 # replaced by CI with an immutable sha-<commit> tag
+      url: ghcr.io/patricklalaina/rag-docs:sha-72825cd # replaced by CI with an immutable sha-<commit> tag
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL # Neon, pooling off, ?sslmode=require
